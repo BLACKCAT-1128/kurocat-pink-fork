@@ -252,6 +252,9 @@ let kbActiveAt = -1e9;
 let stickLEngaged = false;
 let stickREngaged = false;
 const STICK_TICK_THRESHOLD = 0.05;
+// Most-recent input wins and stays put on that device until the other side is
+// used again. A phantom/empty-connected virtual pad never sends real input, so
+// it does not mark padActiveAt and cannot pin the controller view.
 const applyHeldDevice = (): void => {
   const usePad = padActiveAt > kbActiveAt;
   engine.setHeldController(usePad);
@@ -312,7 +315,10 @@ const gamepad = new GamepadController({
     window.setTimeout(() => target.onKeyUp(vk), 120);
   },
   onGaze: (nx: number, ny: number) => {
-    markPadInput();
+    // The center recenter (0.5, 0.5) fires once on connect / stick release and
+    // must NOT count as real pad operation; only an off-center stick push marks
+    // the controller so an idle/phantom pad cannot take over the view.
+    if (Math.abs(nx - 0.5) > 1e-3 || Math.abs(ny - 0.5) > 1e-3) markPadInput();
     activePetTarget().onGlobalMouseMove(nx, ny);
   },
   onStick: (nx: number, ny: number) => {
@@ -381,7 +387,9 @@ const gamepad = new GamepadController({
     if (settings.typingSoundEnabled) catAudio.playMouseDown('middle');
   },
   onConnect: () => {
-    padActiveAt = performance.now();
+    // Connection alone does NOT take over the view: an empty/phantom virtual pad
+    // must not pin the controller. The pad view only appears once real pad input
+    // marks padActiveAt; afterwards the most-recent-device rule keeps it there.
     applyHeldDevice();
     agentCompanion.handleEvent({ kind: 'bubble', text: '手柄已连上，按按看～', source: 'gamepad', ttlMs: 4000 });
   },
@@ -575,6 +583,7 @@ function activateRenderEngine(): void {
       engine3d.resize();
       engine3d.start();
       active3d = true;
+      applyHeldDevice();
     }
     return;
   }
@@ -595,6 +604,7 @@ function activateRenderEngine(): void {
           throw new Error('WebGL context lost immediately after creation');
         }
         engine3d = created;
+        applyHeldDevice();
         engine3d.onDeepSleep = () => {
           void invoke('trim_idle_memory').catch(() => {});
         };

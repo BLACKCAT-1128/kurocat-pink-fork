@@ -2772,8 +2772,9 @@ export class KuroCatEngine3D {
   public triggerCuriousDemo(durSec = 3.6): void {
     this.wake('gentle');
     this.wakeAt = -100;
-    this.isCross = false;
-    this.annoy = 0;
+    // Curious perk must NOT wipe accumulated annoyance: repeated pad mashing
+    // fires this demo on every press, and zeroing annoy here interrupts the
+    // grumpy face before it can build. The curious blend layers over it.
     this.curiousUntil = this.elapsed + durSec;
     this.sCurious.kick(2.4);
     this.sEars.kick(2.2);
@@ -2818,8 +2819,8 @@ export class KuroCatEngine3D {
   public triggerHappyDemo(durSec = 2.6): void {
     this.wake('gentle');
     this.wakeAt = -100;
-    this.isCross = false;
-    this.annoy = 0;
+    // Happy/petting does not reset annoyance either; otherwise each pad press
+    // would cancel the grumpy mood. Keep the accumulated cross state intact.
     this.curiousUntil = -100;
     this.petting = true;
     this.petUntil = Math.max(this.petUntil, this.elapsed + durSec);
@@ -3117,20 +3118,21 @@ export class KuroCatEngine3D {
       return;
     }
     const k = this.desk.resolveKey(vk);
-    if (!k) return;
     this.wake(repeat ? 'gentle' : 'abrupt');
     if (repeat) return;
 
+    // Count the press toward the mash/annoy meter BEFORE any deck-key lookup, so
+    // pad face-button taps (which may not map to a deck key) still irritate the
+    // cat exactly like key-bashing on the keyboard.
     this.lastKey = this.elapsed;
     this.strokes.push(this.elapsed);
-    const burst = this.strokes.filter((s) => this.elapsed - s < 0.18).length;
-    if (burst >= 4) {
-      this.pokeAnnoy(0.32);
-    }
+    const burst = this.strokes.filter((s) => this.elapsed - s < 0.35).length;
+    if (burst >= 3) this.pokeAnnoy(0.3);
 
     // Holding the pad: side-effect taps must not drag the 3D paw/tail back to the
     // hidden keyboard deck; the pad pose handlers own the paw + tail targets.
     if (this.heldController) return;
+    if (!k) return;
 
     const useTail =
       this.tailKeyMode === 'custom'
@@ -3699,15 +3701,15 @@ export class KuroCatEngine3D {
 
     // Grumpy annoyance state
     if (!this.privacyMode && !this.asleep && !scruffWanted) {
-      if (cps > 8.5) {
-        this.pokeAnnoy((cps - 8.5) * 0.055 * dt);
-      } else if (this.isCross && t - this.lastKey < 0.9 && cps >= 4) {
+      if (cps > 5) {
+        this.pokeAnnoy((cps - 5) * 0.06 * dt);
+      } else if (this.isCross && t - this.lastKey < 0.9 && cps >= 3) {
         this.lastPoke = t;
       }
       if (t - this.lastPoke > 2.2) {
         this.annoy = Math.max(0, this.annoy - 0.15 * dt);
       }
-      if (!this.isCross && this.annoy >= 0.62) {
+      if (!this.isCross && this.annoy >= 0.5) {
         this.isCross = true;
         this.crossSince = t;
         this.crossHuffDir = this.cursorNdc.x >= 0 ? -1 : 1;

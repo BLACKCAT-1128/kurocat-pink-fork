@@ -1646,8 +1646,9 @@ export class KuroCatEngine {
     const now = performance.now();
     this.wakeCat(now, 'gentle');
     this.wakeAt = -10000;
-    this.isCross = false;
-    this.annoy = 0;
+    // Curious perk must NOT wipe accumulated annoyance: repeated pad mashing
+    // fires this demo on every press, and zeroing annoy here interrupts the
+    // grumpy face before it can build. The curious blend layers over it.
     this.curiousUntil = now + durationMs;
     this.curiousSpring.kick(2.4);
     this.earPerkSpring.kick(2.2);
@@ -1685,8 +1686,8 @@ export class KuroCatEngine {
     const now = performance.now();
     this.wakeCat(now, 'gentle');
     this.wakeAt = -10000;
-    this.isCross = false;
-    this.annoy = 0;
+    // Happy/petting does not reset annoyance either; otherwise each pad press
+    // would cancel the grumpy mood. Keep the accumulated cross state intact.
     this.curiousUntil = -10000;
     this.petEnergy = Math.max(this.petEnergy, Math.min(3.5, 0.8 + durationMs / 1000));
   }
@@ -1907,8 +1908,28 @@ export class KuroCatEngine {
     }
     const now = performance.now();
     const spec = resolveKeyByVk(vk, this.keyboardLayout);
-    if (!spec) return;
     this.wakeCat(now, repeat ? 'gentle' : 'abrupt');
+
+    // Count the press toward the mash/annoy meter BEFORE any deck-key lookup, so
+    // pad face-button taps (which may not map to a deck key) still irritate the
+    // cat exactly like key-bashing on the keyboard.
+    const prevAnyKeyAt = this.lastAnyKeyAt;
+    this.lastAnyKeyAt = now;
+    if (!repeat) {
+      this.recentKeyTimes.push(now);
+      if (this.recentKeyTimes.length > 26) this.recentKeyTimes.shift();
+      let burstCount = 0;
+      for (let i = this.recentKeyTimes.length - 1; i >= 0; i--) {
+        if (now - this.recentKeyTimes[i] <= 350) burstCount++;
+        else break;
+      }
+      if (burstCount >= 3) this.pokeAnnoy(0.3, now);
+    }
+
+    // While the cat holds the gamepad, side-effect taps must not drag the paw/tail
+    // back to the hidden deck — the pad pose handlers own the paw + tail targets.
+    if (this.heldController) return;
+    if (!spec) return;
 
     const anim = this.keyAnims.get(spec.id);
     if (anim) {
@@ -1918,7 +1939,6 @@ export class KuroCatEngine {
     }
 
     if (repeat) {
-      this.lastAnyKeyAt = now;
       const held = this.heldKeys.get(vk);
       if (held) held.at = now;
       if (this.catTail.heldVks.has(vk)) {
@@ -1926,25 +1946,6 @@ export class KuroCatEngine {
       }
       return;
     }
-
-    const prevAnyKeyAt = this.lastAnyKeyAt;
-    this.lastAnyKeyAt = now;
-    this.recentKeyTimes.push(now);
-    if (this.recentKeyTimes.length > 26) this.recentKeyTimes.shift();
-
-    // Key mashing (4+ keys within 180ms) irritates the cat slightly!
-    let burstCount = 0;
-    for (let i = this.recentKeyTimes.length - 1; i >= 0; i--) {
-      if (now - this.recentKeyTimes[i] <= 180) burstCount++;
-      else break;
-    }
-    if (burstCount >= 4) {
-      this.pokeAnnoy(0.32, now);
-    }
-
-    // While the cat holds the gamepad, side-effect taps must not drag the paw/tail
-    // back to the hidden deck — the pad pose handlers own the paw + tail targets.
-    if (this.heldController) return;
 
     this.bodyBob = Math.min(1.15, this.bodyBob + 0.65);
     this.kbBounce = Math.min(1, this.kbBounce + 0.45);
@@ -2759,11 +2760,11 @@ export class KuroCatEngine {
     this.curiousAmount = Math.max(0, Math.min(1.2, this.curiousSpring.step(curiousNow ? 1 : 0, dt)));
     const curiousClamped = Math.min(1, this.curiousAmount);
 
-    // Annoyance accumulates from sustained furious typing (>8.5 CPS) or key mashing (in onKeyDown), cools down after 2.2s quiet
+    // Annoyance accumulates from sustained furious typing (>6 CPS) or key mashing (in onKeyDown), cools down after 2.2s quiet
     if (isCatMode && !this.privacyMode && !this.asleep && !scruffWanted) {
       const cps = this.recentKeyTimes.length / 0.95;
-      if (cps > 8.5) {
-        this.pokeAnnoy((cps - 8.5) * 0.055 * dt, now);
+      if (cps > 6) {
+        this.pokeAnnoy((cps - 6) * 0.055 * dt, now);
       } else if (this.isCross && now - this.lastAnyKeyAt < 900 && this.recentKeyTimes.length >= 4) {
         // Keep grumpy mood alive while user continues typing continuously
         this.lastPokeAt = now;
@@ -2771,7 +2772,7 @@ export class KuroCatEngine {
       if (now - this.lastPokeAt > 2200) {
         this.annoy = Math.max(0, this.annoy - 0.15 * dt);
       }
-      if (!this.isCross && this.annoy >= 0.62) {
+      if (!this.isCross && this.annoy >= 0.5) {
         this.isCross = true;
         this.crossSince = now;
         this.crossHuffDir = this.cursorRelX >= 0.5 ? -1 : 1;
